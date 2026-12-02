@@ -3,6 +3,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "Model.js" as Model
 
@@ -200,12 +201,12 @@ Panel {
     if (root.hasMore) root.visibleCount = Math.min(root.mainEpisodes.length, root.visibleCount + root.pageSize)
   }
 
-  readonly property color foreground: bar ? bar.foreground : Color.foreground
+  readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
   // Secondary text (author, date, duration). Themes' muted colour is often too
   // faint on the panel background, so it is pulled toward the foreground until
   // it reaches a WCAG-style contrast ratio, while keeping the theme's hue.
-  readonly property color panelBackground: Color.popups.background
-  readonly property color dim: root.readable(Color.muted, root.foreground, root.panelBackground, 5.5)
+  readonly property color panelBackground: Commons.Color.popups.background
+  readonly property color dim: root.readable(Commons.Color.muted, root.foreground, root.panelBackground, 5.5)
 
   function luminance(c) {
     function ch(v) { return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4) }
@@ -225,8 +226,8 @@ Panel {
     }
     return target
   }
-  readonly property color accent: Color.accent
-  readonly property color urgent: bar ? bar.urgent : Color.urgent
+  readonly property color accent: Commons.Color.accent
+  readonly property color urgent: bar ? bar.urgent : Commons.Color.urgent
   // Text size is offered as named sizes; every font size in the panel is
   // scaled by the matching factor.
   property string textSize: "medium"
@@ -1586,7 +1587,7 @@ Panel {
         z: 10
         visible: root.shortcutsOpen
         implicitHeight: shortcutsColumn.implicitHeight
-        color: Color.popups.background
+        color: Commons.Color.popups.background
         radius: Style.space(4)
 
         HoverHandler {}

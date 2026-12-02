@@ -67,8 +67,11 @@ BarWidget {
     panelLoader.item.textSize = Model.knownTextSize(root.setting("textSize", "medium"))
   }
 
-  implicitWidth: button.implicitWidth
-  implicitHeight: button.implicitHeight
+  // On a left/right bar the widget spans the bar's width and sizes by its
+  // glyph along it; on a top/bottom bar it is the reverse. The icon has a
+  // fixed size, so fixedEdge needs no handling: the slot never grows.
+  implicitWidth: root.vertical ? root.barSize : button.implicitWidth
+  implicitHeight: root.vertical ? button.implicitHeight : root.barSize
   onBarChanged: injectPanel()
   onSettingsChanged: injectPanel()
   onServiceChanged: injectPanel()
