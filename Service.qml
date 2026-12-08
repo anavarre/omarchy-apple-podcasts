@@ -313,6 +313,10 @@ Item {
   // under the old session survives, and nothing may start a write until the
   // deletion has finished (forgetting).
   property bool forgetting: false
+  // Bumped only by forget (session also moves on sign-in, which keeps the
+  // account): playback started under an earlier value never reports its place.
+  property int account: 0
+  property int playAccount: -1
 
   function forget() {
     root.session++
@@ -337,8 +341,15 @@ Item {
     root.artQueue = []
     root.artFailed = ({})
     root.errorText = ""
+    // The episode playing belongs to the account being forgotten: it is stopped,
+    // not reported (its place would land in the store being deleted, or be
+    // sent to the next account signed in).
+    root.account++
+    root.playError = ""
+    root.haltPlayer()
     var cancel = [saveProcess, nowSaveProcess, queueSaveProcess, playedSaveProcess, localSaveProcess, putProcess,
-      episodesProcess, positionsProcess, localLoadProcess, playedGetProcess, nowGetProcess, queueGetProcess, configProcess, artProcess]
+      episodesProcess, positionsProcess, localLoadProcess, playedGetProcess, nowGetProcess, queueGetProcess, configProcess, artProcess,
+      playProcess, statusProcess, resumeProcess, localGetProcess]
     for (var i = 0; i < cancel.length; i++) cancel[i].cancel()
     root.maybeForget()
   }
@@ -487,6 +498,7 @@ Item {
       root.control(["stop"])
     }
     root.nowPlaying = episode
+    root.playAccount = root.account
     root.playerState = "buffering"
     root.position = 0
     root.duration = Number(episode.durationMs) / 1000 || 0
@@ -526,6 +538,7 @@ Item {
   function pushPosition() {
     var e = root.nowPlaying
     if (!e || !/^[0-9]+$/.test(e.id) || root.starting) return
+    if (root.forgetting || root.playAccount !== root.account) return
     if (root.playerState !== "playing" && root.playerState !== "paused" && root.playerState !== "ended") return
     var done = Model.isFinished(root.position, root.duration)
     var ms = Math.round((done ? root.duration : root.position) * 1000)
@@ -544,7 +557,7 @@ Item {
   // known duration the position is a nominal second, which Apple still treats as
   // completed.
   function markPlayed(e) {
-    if (!e || !/^[0-9]+$/.test(e.id)) return
+    if (!e || !/^[0-9]+$/.test(e.id) || root.forgetting) return
     var ms = e.durationMs > 0 ? Math.round(e.durationMs) : 1000
     root.saveLocal(e.id, ms, true)
     if (!root.hasToken) return
@@ -554,6 +567,8 @@ Item {
   }
 
   function saveLocal(id, ms, done) {
+    // Queued now, it would be written once the deletion is over.
+    if (root.forgetting) return
     var key = id + ":" + ms + ":" + done
     if (key === root.localKey) return
     root.localKey = key
@@ -574,7 +589,7 @@ Item {
   }
 
   function flushPush() {
-    if (putProcess.running || root.pendingPush.length === 0) return
+    if (!root.hasToken || root.forgetting || putProcess.running || root.pendingPush.length === 0) return
     putProcess.sent = root.pendingPush[0]
     root.pendingPush = root.pendingPush.slice(1)
     root.lastPushAt = Date.now()
@@ -618,6 +633,11 @@ Item {
 
   function stopPlayback() {
     if (root.playbackActive) root.pushPosition()
+    root.haltPlayer()
+  }
+
+  // Quits mpv and clears the player without reporting where it got to.
+  function haltPlayer() {
     root.starting = false
     root.controlQueue = []
     root.queue = []
@@ -699,6 +719,14 @@ Item {
     environment: Model.environment
     stderr: StdioCollector { id: playErr; waitForEnd: true }
     onExited: function(exitCode) {
+      // Forgotten while starting: mpv runs detached, so it may have come up
+      // after forget stopped the player. Quit it again rather than adopt it.
+      if (playProcess.stale && root.playAccount !== root.account) {
+        root.controlQueue = []
+        controlProcess.command = ["/usr/bin/bash", root.player, "stop"]
+        controlProcess.start()
+        return
+      }
       root.starting = false
       if (exitCode !== 0) {
         root.playError = Model.playMessage(playErr.text, exitCode)
@@ -747,6 +775,8 @@ Item {
     environment: Model.environment
     stdout: StdioCollector { id: statusOut; waitForEnd: true }
     onExited: function(exitCode) {
+      // Begun before a forget: the episode it describes is no longer ours.
+      if (statusProcess.stale && root.playAccount !== root.account) return
       var st = exitCode === 0 ? Model.parseStatus(statusOut.text) : null
       if (!st) {
         // mpv is gone. If we were playing, the episode is over (or was
@@ -759,6 +789,7 @@ Item {
         return
       }
       var adopted = !root.nowPlaying
+      if (adopted) root.playAccount = root.account
       if (adopted)
         // Adopted after a shell reload: all that is known is the title.
         root.nowPlaying = { id: "", title: st.title, show: "", published: "", url: "",
