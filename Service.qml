@@ -356,7 +356,10 @@ Item {
 
   function maybeForget() {
     if (!root.forgetting || forgetProcess.armed) return
-    var writers = [saveProcess, nowSaveProcess, queueSaveProcess, playedSaveProcess, localSaveProcess, putProcess, artProcess]
+    // The player too: forgetting (and so the next sign-in) waits until the
+    // episode of the forgotten account has really stopped.
+    var writers = [saveProcess, nowSaveProcess, queueSaveProcess, playedSaveProcess, localSaveProcess, putProcess, artProcess,
+      playProcess, haltProcess]
     for (var i = 0; i < writers.length; i++) if (writers[i].armed) return
     forgetProcess.command = ["/usr/bin/bash", root.api, "forget"]
     forgetProcess.start()
@@ -495,7 +498,7 @@ Item {
     // rather than after the lookup below.
     if (root.playbackActive && !root.sameEpisode(root.nowPlaying, episode)) {
       root.pushPosition()
-      root.control(["stop"])
+      root.quitPlayer()
     }
     root.nowPlaying = episode
     root.playAccount = root.account
@@ -527,6 +530,8 @@ Item {
   }
 
   function launch(episode, seconds) {
+    // A stop still under way would quit this episode too: start once it is done.
+    if (haltProcess.armed) { root.pendingLaunch = { episode: episode, seconds: seconds }; return }
     root.position = seconds
     playProcess.command = ["/usr/bin/bash", root.player, "play", episode.assetUrl, episode.title, String(seconds)]
     playProcess.start()
@@ -641,12 +646,34 @@ Item {
     root.starting = false
     root.controlQueue = []
     root.queue = []
-    controlProcess.command = ["/usr/bin/bash", root.player, "stop"]
-    controlProcess.start()
+    root.pendingLaunch = null
+    root.quitPlayer()
     root.nowPlaying = null
     root.playerState = "idle"
     root.position = 0
     root.duration = 0
+  }
+
+  // Quits mpv through haltProcess, which returns only once it is gone (a start
+  // still under way is waited out and quit too). While it runs nothing is
+  // polled or launched. Asked again meanwhile, it runs once more afterwards.
+  property bool haltAgain: false
+  property var pendingLaunch: null
+
+  function quitPlayer() {
+    if (haltProcess.armed) { root.haltAgain = true; return }
+    root.haltAgain = false
+    haltProcess.command = ["/usr/bin/bash", root.player, "stop"]
+    haltProcess.start()
+  }
+
+  function afterHalt() {
+    if (haltProcess.armed) return
+    if (root.haltAgain) { root.quitPlayer(); return }
+    var p = root.pendingLaunch
+    root.pendingLaunch = null
+    if (p && root.starting && root.nowPlaying === p.episode) root.launch(p.episode, p.seconds)
+    else root.pollPlayer()
   }
 
   function control(args) {
@@ -664,7 +691,7 @@ Item {
   }
 
   function pollPlayer() {
-    if (statusProcess.running || playProcess.running || root.starting) return
+    if (statusProcess.running || playProcess.running || haltProcess.armed || root.starting) return
     statusProcess.command = ["/usr/bin/bash", root.player, "status"]
     statusProcess.start()
   }
@@ -712,19 +739,19 @@ Item {
 
   Op {
     id: playProcess
-    deadlineMs: 15000
+    // Room to wait out a stop under way (bin/podcasts-player takes turns).
+    deadlineMs: 30000
     running: false
     command: []
     clearEnvironment: true
     environment: Model.environment
     stderr: StdioCollector { id: playErr; waitForEnd: true }
     onExited: function(exitCode) {
-      // Forgotten while starting: mpv runs detached, so it may have come up
-      // after forget stopped the player. Quit it again rather than adopt it.
+      // Forgotten while starting: the player script quits what it started
+      // when cancelled, and the stop forget sent waits for it. One more stop
+      // covers a start that had to be killed outright.
       if (playProcess.stale && root.playAccount !== root.account) {
-        root.controlQueue = []
-        controlProcess.command = ["/usr/bin/bash", root.player, "stop"]
-        controlProcess.start()
+        root.quitPlayer()
         return
       }
       root.starting = false
@@ -767,6 +794,16 @@ Item {
   }
 
   Op {
+    id: haltProcess
+    deadlineMs: 30000
+    running: false
+    command: []
+    clearEnvironment: true
+    environment: Model.environment
+    onExited: function(exitCode) { Qt.callLater(root.afterHalt) }
+  }
+
+  Op {
     id: statusProcess
     deadlineMs: 15000
     running: false
@@ -789,6 +826,8 @@ Item {
         return
       }
       var adopted = !root.nowPlaying
+      // Audio found while an account is being forgotten is that account's.
+      if (adopted && root.forgetting) return
       if (adopted) root.playAccount = root.account
       if (adopted)
         // Adopted after a shell reload: all that is known is the title.

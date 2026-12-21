@@ -19,7 +19,7 @@ dictation tools such as Superwhisper and voxtype can pause the episode.
 The easy way, also listed on the [Omarchy plugins directory](https://plugins.omarchy.org/plugin.html?id=anavarre.apple-podcasts):
 
 ```sh
-omarchy plugin add https://github.com/anavarre/omarchy-apple-podcast.git --enable
+omarchy plugin add https://github.com/anavarre/omarchy-apple-podcasts.git --enable
 ```
 
 Or manually, from a local checkout:

@@ -68,6 +68,35 @@ run speed 1; sleep 0.3
 run toggle; sleep 0.4
 check "toggle resumes" "$(run status | grep -c '"paused":false')" 1
 
-run stop; sleep 0.5
+run stop; check "stop exits 0" $? 0
 run status > /dev/null 2>&1; check "stopped: status exits 30" $? 30
+mpvs() { pgrep -u "$(id -u)" -f -- "--input-ipc-server=$tmp/run/mpv.sock" | wc -l; }
+check "stopped: no mpv left" "$(mpvs)" 0
+check "stopped: no pid file left" "$([ -e "$tmp/run/mpv.pid" ] && echo yes || echo no)" no
+
+# A stop sent while an episode is still starting waits for it and quits it.
+bash "$here/bin/podcasts-player" play "http://127.0.0.1:$port/ep.wav" racing & p=$!
+sleep 0.05
+run stop; check "stop during a start exits 0" $? 0
+wait $p
+check "stop during a start leaves no mpv" "$(mpvs)" 0
+run status > /dev/null 2>&1; check "stop during a start: status exits 30" $? 30
+
+# A start cancelled by the shell (TERM) leaves nothing playing.
+# (Only while it is still starting: a start already done keeps playing.)
+for d in 0.02 0.05 0.1; do
+  bash "$here/bin/podcasts-player" play "http://127.0.0.1:$port/ep.wav" cancelled & p=$!
+  sleep "$d"
+  if kill -TERM "$p" 2> /dev/null; then
+    wait $p; sleep 0.3
+    check "start cancelled after ${d}s leaves no mpv" "$(mpvs)" 0
+  else
+    wait $p
+  fi
+  run stop
+done
+
+# mpv started without its pid on record (an older version) is still stopped.
+run play "http://127.0.0.1:$port/ep.wav" legacy > /dev/null; rm -f "$tmp/run/mpv.pid"
+run stop; check "stop without a pid file" "$(mpvs)" 0
 [ "$fails" -eq 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }
